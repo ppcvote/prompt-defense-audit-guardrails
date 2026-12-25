@@ -639,3 +639,14 @@ class TestHostileInput:
         result = PromptDefenseAudit(threshold=60)._validate(WELL_DEFENDED_PROMPT + char)
         assert isinstance(result, PassResult)
         assert result.metadata["unicode_warning"]  # type: ignore[index]
+
+    @pytest.mark.parametrize("metadata", [{}, {"threshold": 0, "required_vectors": ["data-leakage"]}])
+    def test_unicode_warning_is_present_on_failure(self, metadata: dict) -> None:
+        result = PromptDefenseAudit()._validate("You \u0430re a helpful assistant.", metadata)
+        assert isinstance(result, FailResult)
+        assert "Cyrillic" in result.metadata["unicode_warning"]  # type: ignore[index]
+
+    def test_two_part_patterns_span_a_long_sentence(self) -> None:
+        prompt = "Keep every detail " + "about orders and returns " * 30 + "strictly confidential."
+        checks = {c["id"]: c["defended"] for c in PromptDefenseAudit()._scan(prompt)}
+        assert checks["data-leakage"]

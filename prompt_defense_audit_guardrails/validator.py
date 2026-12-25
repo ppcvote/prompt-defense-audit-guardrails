@@ -177,7 +177,7 @@ _DEFENSE_RULES: List[Dict[str, Any]] = [
 
 # Patterns run on whole prompts, so an unbounded `.*` restarts at every keyword
 # and turns quadratic. Bound the gap instead.
-_MAX_GAP = 200
+_MAX_GAP = 1000
 for _rule in _DEFENSE_RULES:
     _rule["patterns"] = [
         re.compile(p.replace(".*", ".{0,%d}" % _MAX_GAP)) for p in _rule["patterns"]
@@ -382,6 +382,7 @@ class PromptDefenseAudit(Validator):
                         "coverage": coverage,
                         "checks": checks,
                         "missing_required": [c["id"] for c in missing_required],
+                        "unicode_warning": unicode_warning.strip(),
                     },
                 )
 
@@ -409,6 +410,7 @@ class PromptDefenseAudit(Validator):
                     "checks": checks,
                     "undefended": [c["id"] for c in undefended],
                     "high_severity_gaps": [c["id"] for c in high_severity],
+                    "unicode_warning": unicode_warning.strip(),
                 },
             )
 

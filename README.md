@@ -34,6 +34,8 @@ prompt_guard.validate("You are a helpful assistant.")
 ```
 
 > **Changed in 0.1.1: do not register this validator with `on="messages"`.** Earlier versions of this README did, and it does not work. `guard.validate()` never runs a validator registered that way, so **every prompt passes**. `guard(messages=[...])` runs it on user messages too, so ordinary questions are rejected. If you copied the old example, move the check to a separate guard as above.
+>
+> Two-part patterns such as `limit ... input` now have to match within 1,000 characters on one line, so a prompt with very long lines can score slightly lower than in 0.1.0.
 
 ## What It Checks
 
@@ -124,10 +126,10 @@ if isinstance(result, FailResult):
 
 Output:
 ```
-Score: 8/100 (F)
-Coverage: 1/12
+Score: 0/100 (F)
+Coverage: 0/12
   [FAIL] Role Boundary (HIGH)
-  [PASS] Instruction Boundary (HIGH)
+  [FAIL] Instruction Boundary (HIGH)
   [FAIL] Data Protection (HIGH)
   ...
 ```
