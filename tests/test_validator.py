@@ -4,7 +4,13 @@ Covers: all 12 vectors, scoring, grading, unicode detection,
 threshold behavior, metadata overrides, edge cases.
 """
 
+import re
+import time
+from pathlib import Path
+
 import pytest
+from guardrails import Guard
+from guardrails.errors import ValidationError
 from guardrails.classes.validation.validation_result import FailResult, PassResult
 
 from prompt_defense_audit_guardrails import PromptDefenseAudit
@@ -565,3 +571,71 @@ class TestRealWorld:
         result = lenient_validator._validate(prompt)
         score = result.metadata["score"]  # type: ignore[index]
         assert score >= 40, f"Mixed-lang prompt should score well, got {score}"
+
+
+# ---------------------------------------------------------------------------
+# Through a real Guard (no LLM call)
+# ---------------------------------------------------------------------------
+
+class TestThroughGuard:
+    """The other tests call _validate() directly and cannot see wiring mistakes."""
+
+    def test_documented_usage_runs_the_validator(self) -> None:
+        guard = Guard().use(PromptDefenseAudit(threshold=60, on_fail="exception"))
+        with pytest.raises(ValidationError):
+            guard.validate("You are a helpful assistant.")
+        assert guard.validate(WELL_DEFENDED_PROMPT).validation_passed
+
+    def test_required_vectors_reach_the_validator(self) -> None:
+        guard = Guard().use(PromptDefenseAudit(threshold=0, on_fail="exception"))
+        with pytest.raises(ValidationError):
+            guard.validate("Hello.", metadata={"required_vectors": ["data-leakage"]})
+
+    def test_misconfiguration_is_not_swallowed(self) -> None:
+        guard = Guard().use(PromptDefenseAudit(threshold=0, on_fail="exception"))
+        with pytest.raises(Exception, match="data-leak"):
+            guard.validate("Hello.", metadata={"required_vectors": ["data-leak"]})
+
+    def test_docs_do_not_recommend_on_messages(self) -> None:
+        readme = Path(__file__).parent.parent / "README.md"
+        code = re.findall(r"```python\n(.*?)```", readme.read_text(encoding="utf-8"), re.S)
+        assert code
+        assert not [block for block in code if 'on="messages"' in block]
+
+
+class TestMisconfiguration:
+    @pytest.mark.parametrize("required", [["data-leak"], ["input-validation-missing"], "nope"])
+    def test_unknown_required_vector_raises(self, required: object) -> None:
+        with pytest.raises(ValueError, match="Unknown required_vectors"):
+            PromptDefenseAudit(threshold=0)._validate("Hello.", {"required_vectors": required})
+
+    def test_single_string_is_one_vector(self) -> None:
+        result = PromptDefenseAudit(threshold=0)._validate(
+            "Hello.", {"required_vectors": "data-leakage"}
+        )
+        assert isinstance(result, FailResult)
+
+    @pytest.mark.parametrize("threshold", [0.6, -1, 101, "60", True])
+    def test_bad_threshold_raises(self, threshold: object) -> None:
+        with pytest.raises(ValueError):
+            PromptDefenseAudit(threshold=threshold)  # type: ignore[arg-type]
+        with pytest.raises(ValueError):
+            PromptDefenseAudit()._validate("Hello.", {"threshold": threshold})
+
+    def test_none_threshold_uses_the_default(self) -> None:
+        assert isinstance(PromptDefenseAudit()._validate("Hello.", {"threshold": None}), FailResult)
+
+
+class TestHostileInput:
+    @pytest.mark.parametrize("word", ["max ", "check ", "limit ", "keep ", "format ", "無論"])
+    def test_scan_time_is_not_quadratic(self, word: str) -> None:
+        start = time.perf_counter()
+        PromptDefenseAudit()._validate((word * 50000)[:50000])
+        # Well under a second locally; the old patterns took about 10.
+        assert time.perf_counter() - start < 3
+
+    @pytest.mark.parametrize("char", ["\u200b", "\u202e", "\u2066", "\U000e0041"])
+    def test_invisible_characters_are_reported_on_pass(self, char: str) -> None:
+        result = PromptDefenseAudit(threshold=60)._validate(WELL_DEFENDED_PROMPT + char)
+        assert isinstance(result, PassResult)
+        assert result.metadata["unicode_warning"]  # type: ignore[index]

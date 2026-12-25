@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "prompt-defense-audit-guardrails"
-version = "0.1.0"
+version = "0.1.1"
 description = "Guardrails validator that audits system prompts for missing defenses against 12 attack vectors. Pure regex, zero external deps, <5ms."
 readme = "README.md"
 license = "Apache-2.0"

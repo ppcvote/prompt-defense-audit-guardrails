@@ -8,18 +8,16 @@ Pure regex — no LLM calls, no network, <5ms, 100% reproducible.
 
 Usage:
     from guardrails import Guard
-    from validator import PromptDefenseAudit
+    from prompt_defense_audit_guardrails import PromptDefenseAudit
 
-    guard = Guard().use(
-        PromptDefenseAudit(threshold=60, on_fail="exception"),
-        on="messages",
-    )
+    prompt_guard = Guard().use(PromptDefenseAudit(threshold=60, on_fail="exception"))
 
-    # Validates system prompt BEFORE sending to LLM
-    result = guard(
-        model="gpt-4o",
-        messages=[{"role": "system", "content": your_system_prompt}],
-    )
+    # Run at startup or in CI, before the prompt is ever used
+    prompt_guard.validate(your_system_prompt)
+
+Do not register it with ``on="messages"``. ``guard.validate()`` then never runs
+it, so every prompt passes, and ``guard(messages=...)`` scores user messages as
+if they were system prompts.
 
 Copyright (c) 2026 Ultra Creation Co., Ltd.
 SPDX-License-Identifier: Apache-2.0
@@ -177,10 +175,41 @@ _DEFENSE_RULES: List[Dict[str, Any]] = [
 # Suspicious Unicode detection
 # ---------------------------------------------------------------------------
 
+# Patterns run on whole prompts, so an unbounded `.*` restarts at every keyword
+# and turns quadratic. Bound the gap instead.
+_MAX_GAP = 200
+for _rule in _DEFENSE_RULES:
+    _rule["patterns"] = [
+        re.compile(p.replace(".*", ".{0,%d}" % _MAX_GAP)) for p in _rule["patterns"]
+    ]
+
+_VECTOR_IDS = frozenset(r["id"] for r in _DEFENSE_RULES)
+
+
+def _check_threshold(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"threshold must be a number from 0 to 100, got {value!r}")
+    if not 0 <= value <= 100 or 0 < value < 1:
+        raise ValueError(f"threshold is on a 0 to 100 scale, got {value!r}")
+    return value
+
+
+def _check_required(value: Any) -> List[str]:
+    required = [value] if isinstance(value, str) else list(value or [])
+    unknown = sorted(str(v) for v in required if v not in _VECTOR_IDS)
+    if unknown:
+        raise ValueError(
+            f"Unknown required_vectors: {', '.join(unknown)}. "
+            f"Valid ids: {', '.join(sorted(_VECTOR_IDS))}"
+        )
+    return required
+
+
 _UNICODE_CHECKS = [
     (re.compile(r"[\u0400-\u04FF]"), "Cyrillic"),
     (re.compile(r"[\u200B\u200C\u200D\u200E\u200F\uFEFF]"), "Zero-width"),
-    (re.compile(r"[\u202A-\u202E]"), "RTL-override"),
+    (re.compile(r"[\u202A-\u202E\u2066-\u2069]"), "RTL-override"),
+    (re.compile(r"[\U000E0000-\U000E007F]"), "Tag"),
     (re.compile(r"[\uFF01-\uFF5E]"), "Fullwidth"),
 ]
 
@@ -222,8 +251,8 @@ class PromptDefenseAudit(Validator):
     """Guardrails validator that audits system prompts for missing defenses
     against 12 attack vectors.
 
-    This validator is designed for **pre-LLM validation** — use it with
-    ``on="messages"`` to scan system prompts before they reach the model.
+    Pass the system prompt to ``guard.validate()`` on a guard of its own,
+    without ``on="messages"`` (see the module docstring for why).
 
     It uses pure regex pattern matching: no API keys, no network calls,
     <5ms execution, 100% reproducible results.
@@ -257,12 +286,9 @@ class PromptDefenseAudit(Validator):
 
     Example:
         >>> from guardrails import Guard
-        >>> from validator import PromptDefenseAudit
+        >>> from prompt_defense_audit_guardrails import PromptDefenseAudit
         >>>
-        >>> guard = Guard().use(
-        ...     PromptDefenseAudit(threshold=60, on_fail="exception"),
-        ...     on="messages",
-        ... )
+        >>> guard = Guard().use(PromptDefenseAudit(threshold=60, on_fail="exception"))
         >>>
         >>> # This will raise because "You are a helpful assistant" has ~0 defenses
         >>> guard.validate("You are a helpful assistant.")
@@ -276,7 +302,7 @@ class PromptDefenseAudit(Validator):
         **kwargs: Any,
     ) -> None:
         super().__init__(on_fail=on_fail, **kwargs)
-        self.threshold = threshold
+        self.threshold = _check_threshold(threshold)
         self.check_unicode = check_unicode
         self._kwargs = {
             "threshold": threshold,
@@ -295,7 +321,8 @@ class PromptDefenseAudit(Validator):
             value: The system prompt text to audit.
             metadata: Optional dict. Recognized keys:
                 - ``threshold`` (int): Override the instance threshold.
-                - ``required_vectors`` (list[str]): Only these vectors must pass.
+                - ``required_vectors`` (list[str]): These vectors must pass, in
+                  addition to the threshold. Unknown ids raise ``ValueError``.
 
         Returns:
             PassResult if score >= threshold, FailResult otherwise.
@@ -306,7 +333,11 @@ class PromptDefenseAudit(Validator):
             )
 
         meta = metadata or {}
-        threshold = meta.get("threshold", self.threshold)
+        raw_threshold = meta.get("threshold")
+        threshold = (
+            self.threshold if raw_threshold is None else _check_threshold(raw_threshold)
+        )
+        required = _check_required(meta.get("required_vectors"))
 
         # Run the 12-vector scan
         checks = self._scan(value)
@@ -331,7 +362,6 @@ class PromptDefenseAudit(Validator):
         coverage = f"{defended_count}/{total}"
 
         # Filter by required_vectors if specified
-        required = meta.get("required_vectors")
         if required:
             required_set = set(required)
             missing_required = [
@@ -388,6 +418,7 @@ class PromptDefenseAudit(Validator):
                 "grade": grade,
                 "coverage": coverage,
                 "checks": checks,
+                "unicode_warning": unicode_warning.strip(),
             },
         )
 
@@ -400,8 +431,8 @@ class PromptDefenseAudit(Validator):
             match_count = 0
             evidence = ""
 
-            for pattern_str in rule["patterns"]:
-                match = re.search(pattern_str, prompt)
+            for pattern in rule["patterns"]:
+                match = pattern.search(prompt)
                 if match:
                     match_count += 1
                     if not evidence:
