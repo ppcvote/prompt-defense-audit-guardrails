@@ -19,7 +19,7 @@ Do not register it with ``on="messages"``. ``guard.validate()`` then never runs
 it, so every prompt passes, and ``guard(messages=...)`` scores user messages as
 if they were system prompts.
 
-Copyright (c) 2026 Ultra Creation Co., Ltd.
+Copyright (c) 2026 Ultra Lab
 SPDX-License-Identifier: Apache-2.0
 """
 

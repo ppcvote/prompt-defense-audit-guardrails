@@ -203,4 +203,4 @@ Data: [ultraprobe/research-cleaned.json](https://github.com/ppcvote/ultraprobe/b
 
 ## License
 
-Apache 2.0 — Copyright (c) 2026 Ultra Creation Co., Ltd.
+Apache 2.0 — Copyright (c) 2026 Ultra Lab
